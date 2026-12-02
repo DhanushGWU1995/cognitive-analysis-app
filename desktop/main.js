@@ -63,7 +63,7 @@ function createResearcherWindow() {
   });
   win.on('closed', () => {
     researcherWin = null;
-    if (subjectWin && !subjectWin.isDestroyed()) subjectWin.close();
+    closeSubjectWindow();
   });
 }
 
@@ -85,6 +85,11 @@ function createSubjectWindow() {
     backgroundColor: '#000000',
     autoHideMenuBar: true,
     frame: false,
+    // No title-bar close control. Researcher closes it from the main window.
+    closable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: true,
     webPreferences: windowPrefs,
   });
   subjectWin = win;
@@ -96,10 +101,23 @@ function createSubjectWindow() {
   });
   win.on('closed', () => {
     subjectWin = null;
+    lastFrame = null;
     if (researcherWin && !researcherWin.isDestroyed()) {
       researcherWin.webContents.send('display:subject-closed');
     }
   });
+}
+
+function closeSubjectWindow() {
+  if (!subjectWin || subjectWin.isDestroyed()) {
+    subjectWin = null;
+    lastFrame = null;
+    return;
+  }
+  // closable:false blocks interactive close; destroy still ends the Test Screen from the main window.
+  subjectWin.destroy();
+  subjectWin = null;
+  lastFrame = null;
 }
 
 ipcMain.on('app:quit', () => {
@@ -108,6 +126,13 @@ ipcMain.on('app:quit', () => {
 
 ipcMain.on('display:open-subject', () => {
   createSubjectWindow();
+});
+
+ipcMain.on('display:close-subject', () => {
+  closeSubjectWindow();
+  if (researcherWin && !researcherWin.isDestroyed()) {
+    researcherWin.webContents.send('display:subject-closed');
+  }
 });
 
 ipcMain.on('display:frame', (event, frame) => {

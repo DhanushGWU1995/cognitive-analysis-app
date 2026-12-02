@@ -381,14 +381,33 @@ type SubjectFrame = {
             <button
               type="button"
               class="btn ghost topbar-btn"
+              *ngIf="!testScreenOpen()"
               title="Open the Test Screen on the second touch display. Study and programming stay on this screen."
               (click)="openSubjectDisplay()"
             >
               Test Screen
             </button>
+            <button
+              type="button"
+              class="btn ghost topbar-btn"
+              *ngIf="testScreenOpen()"
+              title="Close the Test Screen on the second display"
+              (click)="closeSubjectDisplay()"
+            >
+              Close Test Screen
+            </button>
           </div>
           <div class="topbar-actions" *ngIf="screen() === 'run' || screen() === 'results'">
             <div class="chip" *ngIf="screen() === 'run'">Trial {{ trialIndex() + 1 }} / {{ trials() }}</div>
+            <button
+              type="button"
+              class="btn ghost topbar-btn"
+              *ngIf="testScreenOpen()"
+              title="Close the Test Screen on the second display"
+              (click)="closeSubjectDisplay()"
+            >
+              Close Test Screen
+            </button>
             <button
               type="button"
               class="btn ghost topbar-btn early-finish-btn"
@@ -419,8 +438,9 @@ type SubjectFrame = {
           <p class="muted">Runs entirely in the browser (GitHub Pages). Works best in fullscreen.</p>
           <p class="muted small">
             <b>Test Screen</b> opens the ape or child touch screen. It stays blank while you program and during study.
-            Study plays only on this screen. The Test Screen shows the test itself. Use Extend (not Duplicate) when two
-            monitors are connected.
+            Study plays only on this screen. The Test Screen shows the test itself. When finished, use
+            <b>Close Test Screen</b> on this window (the Test Screen has no close control). Use Extend (not Duplicate)
+            when two monitors are connected.
           </p>
           <p class="muted small" *ngIf="subjectDisplayNote()">{{ subjectDisplayNote() }}</p>
 
@@ -1350,6 +1370,15 @@ type SubjectFrame = {
             <button
               class="btn ghost"
               type="button"
+              *ngIf="testScreenOpen()"
+              title="Close the Test Screen on the second display"
+              (click)="closeSubjectDisplay()"
+            >
+              Close Test Screen
+            </button>
+            <button
+              class="btn ghost"
+              type="button"
               title="Keep the same setup and sequences; clear Subject ID for the next child"
               (click)="newSessionFromResults()"
             >
@@ -1477,10 +1506,15 @@ export class AppComponent {
 
   readonly subjectFrame = signal<SubjectFrame | null>(null);
   readonly subjectDisplayNote = signal('');
+  /** True while the second-display Test Screen is connected (shows Close Test Screen on the main window). */
+  readonly testScreenOpen = signal(false);
   private displayChannel: BroadcastChannel | null = null;
   private lastFrameJson = '';
   /** True after the child/ape window connects. Grid taps then count only on that screen. */
   private subjectLinkActive = false;
+  /** Web popup handle for the Test Screen (desktop uses Electron IPC instead). */
+  private subjectPopup: Window | null = null;
+  private subjectPopupWatch: number | null = null;
 
   readonly TaskType = {
     Location: 'location',
@@ -1872,6 +1906,23 @@ export class AppComponent {
     void this._openSubjectBrowserWindow(url.toString());
   }
 
+  /** Close the second-display Test Screen from the programmer window (web popup or Electron). */
+  closeSubjectDisplay() {
+    if (this.isDesktopApp) {
+      window.selectDesktop?.closeSubjectDisplay?.();
+      this._setTestScreenOpen(false);
+      return;
+    }
+    try {
+      this.subjectPopup?.close();
+    } catch {
+      // Ignore if the popup was already closed.
+    }
+    this._clearSubjectPopupWatch();
+    this.subjectPopup = null;
+    this._setTestScreenOpen(false);
+  }
+
   onSubjectCell(cell: number) {
     if (!this.isSubjectDisplay) return;
     if (this.isDesktopApp) {
@@ -1881,6 +1932,30 @@ export class AppComponent {
     this.displayChannel?.postMessage({ type: 'tap', cell });
   }
 
+  private _setTestScreenOpen(on: boolean) {
+    this.subjectLinkActive = on;
+    this.testScreenOpen.set(on);
+  }
+
+  private _clearSubjectPopupWatch() {
+    if (this.subjectPopupWatch != null) {
+      window.clearInterval(this.subjectPopupWatch);
+      this.subjectPopupWatch = null;
+    }
+  }
+
+  private _watchSubjectPopup(popup: Window) {
+    this._clearSubjectPopupWatch();
+    this.subjectPopup = popup;
+    this.subjectPopupWatch = window.setInterval(() => {
+      if (!this.subjectPopup || this.subjectPopup.closed) {
+        this._clearSubjectPopupWatch();
+        this.subjectPopup = null;
+        this._setTestScreenOpen(false);
+      }
+    }, 800);
+  }
+
   private _installDisplayLink() {
     if (this.isDesktopApp) {
       if (this.isSubjectDisplay) {
@@ -1888,6 +1963,8 @@ export class AppComponent {
           this.zone.run(() => this.subjectFrame.set(frame as SubjectFrame));
         });
         window.selectDesktop?.sendSubjectHello?.();
+        // Fullscreen hides OS chrome so the Test Screen has no close control for the child/ape.
+        void document.documentElement.requestFullscreen?.().catch(() => {});
         return;
       }
       window.selectDesktop?.onSubjectTap?.((cell) => {
@@ -1895,14 +1972,12 @@ export class AppComponent {
       });
       window.selectDesktop?.onSubjectHello?.(() => {
         this.zone.run(() => {
-          this.subjectLinkActive = true;
+          this._setTestScreenOpen(true);
           this._publishSubjectFrame(true);
         });
       });
       window.selectDesktop?.onSubjectClosed?.(() => {
-        this.zone.run(() => {
-          this.subjectLinkActive = false;
-        });
+        this.zone.run(() => this._setTestScreenOpen(false));
       });
       return;
     }
@@ -1925,15 +2000,13 @@ export class AppComponent {
       }
       if (!this.isSubjectDisplay && msg?.type === 'hello') {
         this.zone.run(() => {
-          this.subjectLinkActive = true;
+          this._setTestScreenOpen(true);
           this._publishSubjectFrame(true);
         });
         return;
       }
       if (!this.isSubjectDisplay && msg?.type === 'bye') {
-        this.zone.run(() => {
-          this.subjectLinkActive = false;
-        });
+        this.zone.run(() => this._setTestScreenOpen(false));
       }
     };
     if (this.isSubjectDisplay) {
@@ -1941,6 +2014,8 @@ export class AppComponent {
       window.addEventListener('pagehide', () => {
         this.displayChannel?.postMessage({ type: 'bye' });
       });
+      // Fullscreen removes the browser chrome / close control while the Test Screen is showing.
+      void document.documentElement.requestFullscreen?.().catch(() => {});
     }
   }
 
@@ -1969,6 +2044,7 @@ export class AppComponent {
       this.subjectDisplayNote.set('The browser blocked the window. Allow pop-ups, then press Test Screen again.');
       return;
     }
+    this._watchSubjectPopup(popup);
     try {
       popup.focus();
     } catch {

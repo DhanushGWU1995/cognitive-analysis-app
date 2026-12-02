@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('selectDesktop', {
   platform: process.platform,
   closeApp: () => ipcRenderer.send('app:quit'),
   openSubjectDisplay: () => ipcRenderer.send('display:open-subject'),
+  closeSubjectDisplay: () => ipcRenderer.send('display:close-subject'),
   publishSubjectFrame: (frame) => ipcRenderer.send('display:frame', frame),
   sendSubjectHello: () => ipcRenderer.send('display:hello'),
   sendSubjectTap: (cell) => ipcRenderer.send('display:tap', cell),

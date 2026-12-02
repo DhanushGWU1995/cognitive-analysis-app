@@ -85,7 +85,9 @@ function createSubjectWindow() {
     backgroundColor: '#000000',
     autoHideMenuBar: true,
     frame: false,
-    // No title-bar close control. Researcher closes it from the main window.
+    // Kiosk + no frame: no X / minimize / maximize. Close only from the main window.
+    kiosk: true,
+    fullscreen: true,
     closable: false,
     minimizable: false,
     maximizable: false,
@@ -93,11 +95,14 @@ function createSubjectWindow() {
     webPreferences: windowPrefs,
   });
   subjectWin = win;
+  win.setMenuBarVisibility(false);
   win.loadURL(indexUrl('subject'));
   win.once('ready-to-show', () => {
     win.setBounds(target.bounds);
     win.show();
+    win.setKiosk(true);
     win.setFullScreen(true);
+    win.setAlwaysOnTop(true, 'screen-saver');
   });
   win.on('closed', () => {
     subjectWin = null;

@@ -282,7 +282,17 @@ type SubjectFrame = {
   imports: [CommonModule],
   template: `
     <div class="app-shell subject-display run-screen" *ngIf="isSubjectDisplay">
-      <section class="stage" *ngIf="subjectFrame()?.visible; else subjectHold">
+      <!-- Web browsers always draw window chrome until fullscreen; one tap (user gesture) hides X/min/max. -->
+      <button
+        type="button"
+        class="subject-fs-gate"
+        *ngIf="!isDesktopApp && !subjectFullscreenReady()"
+        (click)="enterSubjectFullscreen()"
+      >
+        <span class="subject-fs-gate-title">Test Screen</span>
+        <span class="subject-fs-gate-copy">Tap once to hide the browser buttons, then leave this screen for the child or ape.</span>
+      </button>
+      <section class="stage" *ngIf="subjectFullscreenReady() && subjectFrame()?.visible; else subjectHold">
         <div class="stage-top">
           <div class="title">{{ subjectFrame()!.title }}</div>
           <div class="subtitle" *ngIf="subjectFrame()!.subtitle">{{ subjectFrame()!.subtitle }}</div>
@@ -336,9 +346,14 @@ type SubjectFrame = {
         </div>
       </section>
       <ng-template #subjectHold>
-        <div class="subject-hold"></div>
+        <div class="subject-hold" *ngIf="subjectFullscreenReady()"></div>
       </ng-template>
-      <div class="congrats" *ngIf="subjectFrame()?.visible && subjectFrame()?.reward as reward" role="dialog" aria-label="Reward">
+      <div
+        class="congrats"
+        *ngIf="subjectFullscreenReady() && subjectFrame()?.visible && subjectFrame()?.reward as reward"
+        role="dialog"
+        aria-label="Reward"
+      >
         <div class="congrats-backdrop"></div>
         <div
           class="congrats-card"
@@ -438,9 +453,9 @@ type SubjectFrame = {
           <p class="muted">Runs entirely in the browser (GitHub Pages). Works best in fullscreen.</p>
           <p class="muted small">
             <b>Test Screen</b> opens the ape or child touch screen. It stays blank while you program and during study.
-            Study plays only on this screen. The Test Screen shows the test itself. When finished, use
-            <b>Close Test Screen</b> on this window (the Test Screen has no close control). Use Extend (not Duplicate)
-            when two monitors are connected.
+            Study plays only on this screen. The Test Screen shows the test itself. On the web Test Screen, tap once so
+            the browser X / minimize / expand buttons disappear. When finished, use <b>Close Test Screen</b> here. Use
+            Extend (not Duplicate) when two monitors are connected.
           </p>
           <p class="muted small" *ngIf="subjectDisplayNote()">{{ subjectDisplayNote() }}</p>
 
@@ -1508,6 +1523,11 @@ export class AppComponent {
   readonly subjectDisplayNote = signal('');
   /** True while the second-display Test Screen is connected (shows Close Test Screen on the main window). */
   readonly testScreenOpen = signal(false);
+  /**
+   * Web Test Screen must enter browser fullscreen (needs a tap) to hide X / minimize / expand.
+   * Desktop Electron uses kiosk mode, so this starts ready.
+   */
+  readonly subjectFullscreenReady = signal(this.isDesktopApp && this.isSubjectDisplay);
   private displayChannel: BroadcastChannel | null = null;
   private lastFrameJson = '';
   /** True after the child/ape window connects. Grid taps then count only on that screen. */
@@ -1964,15 +1984,37 @@ export class AppComponent {
     }, 800);
   }
 
+  enterSubjectFullscreen() {
+    if (!this.isSubjectDisplay || this.isDesktopApp) {
+      this.subjectFullscreenReady.set(true);
+      return;
+    }
+    const el = document.documentElement;
+    const done = () => this.subjectFullscreenReady.set(true);
+    if (document.fullscreenElement) {
+      done();
+      return;
+    }
+    const req =
+      el.requestFullscreen?.bind(el) ||
+      (el as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }).webkitRequestFullscreen?.bind(el);
+    if (!req) {
+      done();
+      return;
+    }
+    void Promise.resolve(req())
+      .then(done)
+      .catch(() => done());
+  }
+
   private _installDisplayLink() {
     if (this.isDesktopApp) {
       if (this.isSubjectDisplay) {
+        this.subjectFullscreenReady.set(true);
         window.selectDesktop?.onSubjectFrame?.((frame) => {
           this.zone.run(() => this.subjectFrame.set(frame as SubjectFrame));
         });
         window.selectDesktop?.sendSubjectHello?.();
-        // Fullscreen hides OS chrome so the Test Screen has no close control for the child/ape.
-        void document.documentElement.requestFullscreen?.().catch(() => {});
         return;
       }
       window.selectDesktop?.onSubjectTap?.((cell) => {
@@ -2029,8 +2071,14 @@ export class AppComponent {
       window.addEventListener('pagehide', () => {
         this.displayChannel?.postMessage({ type: 'bye' });
       });
-      // Fullscreen removes the browser chrome / close control while the Test Screen is showing.
-      void document.documentElement.requestFullscreen?.().catch(() => {});
+      // If the researcher leaves fullscreen, show the tap gate again so chrome can be hidden.
+      document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement) {
+          this.zone.run(() => this.subjectFullscreenReady.set(false));
+        }
+      });
+      // Best-effort auto fullscreen (often blocked until a tap — gate handles that).
+      this.enterSubjectFullscreen();
     }
   }
 
@@ -2051,7 +2099,9 @@ export class AppComponent {
   }
 
   private async _openSubjectBrowserWindow(url: string) {
-    let features = 'popup=yes,width=1280,height=800';
+    // Browsers ignore most chrome flags now; fullscreen after a tap is what removes X/min/max.
+    let features =
+      'popup=yes,toolbar=no,location=no,status=no,menubar=no,scrollbars=no,resizable=yes,width=1280,height=800';
     try {
       const anyWin = window as Window & {
         getScreenDetails?: () => Promise<{
@@ -2064,7 +2114,7 @@ export class AppComponent {
         const other =
           details.screens.find((s) => s.availLeft !== details.currentScreen.availLeft) ?? details.screens[0];
         if (other) {
-          features = `popup=yes,left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`;
+          features = `popup=yes,toolbar=no,location=no,status=no,menubar=no,scrollbars=no,resizable=yes,left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`;
         }
       }
     } catch {

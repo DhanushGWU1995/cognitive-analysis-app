@@ -282,15 +282,19 @@ type SubjectFrame = {
   imports: [CommonModule],
   template: `
     <div class="app-shell subject-display run-screen" *ngIf="isSubjectDisplay">
-      <!-- Web browsers always draw window chrome until fullscreen; one tap (user gesture) hides X/min/max. -->
+      <!-- Web browsers always draw window chrome until real fullscreen; keep this gate until that succeeds. -->
       <button
         type="button"
         class="subject-fs-gate"
         *ngIf="!isDesktopApp && !subjectFullscreenReady()"
         (click)="enterSubjectFullscreen()"
       >
-        <span class="subject-fs-gate-title">Test Screen</span>
-        <span class="subject-fs-gate-copy">Tap once to hide the browser buttons, then leave this screen for the child or ape.</span>
+        <span class="subject-fs-gate-title">Click here</span>
+        <span class="subject-fs-gate-copy"
+          >This removes the red / yellow / green window buttons. After they disappear, leave this screen for the child or
+          ape.</span
+        >
+        <span class="subject-fs-gate-error" *ngIf="subjectFullscreenError()">{{ subjectFullscreenError() }}</span>
       </button>
       <section class="stage" *ngIf="subjectFullscreenReady() && subjectFrame()?.visible; else subjectHold">
         <div class="stage-top">
@@ -1528,6 +1532,7 @@ export class AppComponent {
    * Desktop Electron uses kiosk mode, so this starts ready.
    */
   readonly subjectFullscreenReady = signal(this.isDesktopApp && this.isSubjectDisplay);
+  readonly subjectFullscreenError = signal('');
   private displayChannel: BroadcastChannel | null = null;
   private lastFrameJson = '';
   /** True after the child/ape window connects. Grid taps then count only on that screen. */
@@ -1996,34 +2001,46 @@ export class AppComponent {
   }
 
   enterSubjectFullscreen() {
-    if (!this.isSubjectDisplay || this.isDesktopApp) {
+    if (!this.isSubjectDisplay || this.isDesktopApp || this._isPresentationReceiver()) {
       this.subjectFullscreenReady.set(true);
+      this.subjectFullscreenError.set('');
       return;
     }
-    // Presentation-API Test Screens have no browser chrome; skip the fullscreen gate.
-    if (this._isPresentationReceiver()) {
-      this.subjectFullscreenReady.set(true);
+    this.subjectFullscreenError.set('');
+    const syncFromDom = () => {
+      const ok = !!document.fullscreenElement;
+      this.subjectFullscreenReady.set(ok);
+      if (!ok) {
+        this.subjectFullscreenError.set(
+          'Fullscreen did not start. Click again. If the buttons stay, use the Windows desktop app for ape testing.',
+        );
+      }
+    };
+    if (document.fullscreenElement) {
+      syncFromDom();
       return;
     }
     const el = document.documentElement;
-    const done = () => this.subjectFullscreenReady.set(true);
-    if (document.fullscreenElement) {
-      done();
-      return;
-    }
-    const opts = { navigationUI: 'hide' as const };
     const req = el.requestFullscreen?.bind(el);
     if (!req) {
-      done();
+      this.subjectFullscreenReady.set(false);
+      this.subjectFullscreenError.set(
+        'This browser cannot hide window buttons. Use the Windows desktop app for the Test Screen.',
+      );
       return;
     }
-    void Promise.resolve(req(opts))
-      .then(done)
+    const tryFs = (opts?: FullscreenOptions) => Promise.resolve(opts ? req(opts) : req());
+    void tryFs({ navigationUI: 'hide' })
+      .then(syncFromDom)
       .catch(() =>
-        // Older engines may not accept navigationUI.
-        Promise.resolve(req())
-          .then(done)
-          .catch(() => done()),
+        tryFs()
+          .then(syncFromDom)
+          .catch(() => {
+            this.subjectFullscreenReady.set(false);
+            this.subjectFullscreenError.set(
+              'Fullscreen was blocked. Click this yellow screen again, or use the Windows desktop app.',
+            );
+          }),
       );
   }
 
@@ -2063,7 +2080,7 @@ export class AppComponent {
       } catch {
         // User cancelled the display picker, or the API is unavailable for this setup.
         this.subjectDisplayNote.set(
-          'Opening a browser window instead. Tap once on the Test Screen to hide X / minimize / expand.',
+          'A browser window opened. Click the yellow “Click here” screen once to hide the red/yellow/green buttons.',
         );
       }
     }
@@ -2140,14 +2157,15 @@ export class AppComponent {
         this.subjectFullscreenReady.set(true);
         return;
       }
-      // If the researcher leaves fullscreen, show the tap gate again so chrome can be hidden.
+      // Keep the yellow “Click here” gate until fullscreen is actually active.
+      this.subjectFullscreenReady.set(!!document.fullscreenElement);
       document.addEventListener('fullscreenchange', () => {
-        if (!document.fullscreenElement) {
-          this.zone.run(() => this.subjectFullscreenReady.set(false));
-        }
+        this.zone.run(() => {
+          const ok = !!document.fullscreenElement;
+          this.subjectFullscreenReady.set(ok);
+          if (ok) this.subjectFullscreenError.set('');
+        });
       });
-      // Best-effort auto fullscreen (often blocked until a tap — gate handles that).
-      this.enterSubjectFullscreen();
     }
   }
 

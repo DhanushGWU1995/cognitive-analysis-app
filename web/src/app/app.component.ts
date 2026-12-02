@@ -453,9 +453,9 @@ type SubjectFrame = {
           <p class="muted">Runs entirely in the browser (GitHub Pages). Works best in fullscreen.</p>
           <p class="muted small">
             <b>Test Screen</b> opens the ape or child touch screen. It stays blank while you program and during study.
-            Study plays only on this screen. The Test Screen shows the test itself. On the web Test Screen, tap once so
-            the browser X / minimize / expand buttons disappear. When finished, use <b>Close Test Screen</b> here. Use
-            Extend (not Duplicate) when two monitors are connected.
+            Study plays only on this screen. The Test Screen shows the test itself. On the web app, choose the second
+            monitor when prompted (that display has no browser tab or X button). If a normal window opens instead, tap
+            it once to go fullscreen. When finished, use <b>Close Test Screen</b> here. Use Extend (not Duplicate).
           </p>
           <p class="muted small" *ngIf="subjectDisplayNote()">{{ subjectDisplayNote() }}</p>
 
@@ -1535,6 +1535,8 @@ export class AppComponent {
   /** Web popup handle for the Test Screen (desktop uses Electron IPC instead). */
   private subjectPopup: Window | null = null;
   private subjectPopupWatch: number | null = null;
+  /** Chrome Presentation API connection for a chrome-less second-monitor Test Screen (web). */
+  private presentationConnection: { terminate: () => void; state?: string } | null = null;
 
   readonly TaskType = {
     Location: 'location',
@@ -1925,7 +1927,8 @@ export class AppComponent {
     }
     const url = new URL(window.location.href);
     url.searchParams.set('display', 'subject');
-    void this._openSubjectBrowserWindow(url.toString());
+    // Prefer Presentation API: opens on the chosen monitor without a browser tab / window chrome.
+    void this._openSubjectPresentationOrPopup(url.toString());
   }
 
   /** Close the second-display Test Screen from the programmer window (web popup or Electron). */
@@ -1934,6 +1937,14 @@ export class AppComponent {
       window.selectDesktop?.closeSubjectDisplay?.();
       this._setTestScreenOpen(false);
       return;
+    }
+    if (this.presentationConnection) {
+      try {
+        this.presentationConnection.terminate();
+      } catch {
+        // Ignore terminate failures.
+      }
+      this.presentationConnection = null;
     }
     // Ask the Test Screen tab/popup to close itself (works even if our Window handle was lost).
     try {
@@ -1989,22 +2000,75 @@ export class AppComponent {
       this.subjectFullscreenReady.set(true);
       return;
     }
+    // Presentation-API Test Screens have no browser chrome; skip the fullscreen gate.
+    if (this._isPresentationReceiver()) {
+      this.subjectFullscreenReady.set(true);
+      return;
+    }
     const el = document.documentElement;
     const done = () => this.subjectFullscreenReady.set(true);
     if (document.fullscreenElement) {
       done();
       return;
     }
-    const req =
-      el.requestFullscreen?.bind(el) ||
-      (el as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> }).webkitRequestFullscreen?.bind(el);
+    const opts = { navigationUI: 'hide' as const };
+    const req = el.requestFullscreen?.bind(el);
     if (!req) {
       done();
       return;
     }
-    void Promise.resolve(req())
+    void Promise.resolve(req(opts))
       .then(done)
-      .catch(() => done());
+      .catch(() =>
+        // Older engines may not accept navigationUI.
+        Promise.resolve(req())
+          .then(done)
+          .catch(() => done()),
+      );
+  }
+
+  private _isPresentationReceiver() {
+    try {
+      const presentation = (navigator as Navigator & { presentation?: { receiver?: unknown } }).presentation;
+      return !!presentation?.receiver;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Web: try chrome-less second-monitor Presentation API, else popup + fullscreen gate. */
+  private async _openSubjectPresentationOrPopup(url: string) {
+    const PresentationRequestCtor = (
+      window as Window & { PresentationRequest?: new (urls: string | string[]) => {
+        start: () => Promise<{ terminate: () => void; addEventListener?: (type: string, fn: () => void) => void }>;
+      } }
+    ).PresentationRequest;
+
+    if (PresentationRequestCtor) {
+      try {
+        const request = new PresentationRequestCtor(url);
+        const connection = await request.start();
+        this.presentationConnection = connection;
+        this.testScreenOpen.set(true);
+        this.subjectDisplayNote.set(
+          'Test Screen is on the selected display (no browser tab or window buttons). Use Close Test Screen here when finished.',
+        );
+        const onClosed = () => {
+          this.presentationConnection = null;
+          this._setTestScreenOpen(false);
+        };
+        connection.addEventListener?.('close', onClosed);
+        connection.addEventListener?.('terminate', onClosed);
+        return;
+      } catch {
+        // User cancelled the display picker, or the API is unavailable for this setup.
+        this.subjectDisplayNote.set(
+          'Opening a browser window instead. Tap once on the Test Screen to hide X / minimize / expand.',
+        );
+      }
+    }
+
+    await this._openSubjectBrowserWindow(url);
   }
 
   private _installDisplayLink() {
@@ -2071,6 +2135,11 @@ export class AppComponent {
       window.addEventListener('pagehide', () => {
         this.displayChannel?.postMessage({ type: 'bye' });
       });
+      if (this._isPresentationReceiver()) {
+        // Chrome-less presentation display — never show the fullscreen gate.
+        this.subjectFullscreenReady.set(true);
+        return;
+      }
       // If the researcher leaves fullscreen, show the tap gate again so chrome can be hidden.
       document.addEventListener('fullscreenchange', () => {
         if (!document.fullscreenElement) {
@@ -2122,13 +2191,24 @@ export class AppComponent {
     }
     const popup = window.open(url, 'select-subject-display', features);
     if (!popup) {
-      this.subjectDisplayNote.set('The browser blocked the window. Allow pop-ups, then press Test Screen again.');
+      this.subjectDisplayNote.set(
+        'The browser blocked the window. Allow pop-ups, then press Test Screen again. For ape testing without any browser buttons, use the Windows desktop app.',
+      );
       this._setTestScreenOpen(false);
       return;
     }
     this._watchSubjectPopup(popup);
     // Show Close Test Screen immediately; hello will confirm the link for taps.
     this.testScreenOpen.set(true);
+    // Same click gesture: try to fullscreen the popup immediately (hides X/min/max when allowed).
+    try {
+      const el = popup.document.documentElement;
+      void el.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {
+        void el.requestFullscreen?.().catch(() => {});
+      });
+    } catch {
+      // Cross-window access or gesture expired — the Test Screen tap gate will handle it.
+    }
     try {
       popup.focus();
     } catch {

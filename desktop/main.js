@@ -85,24 +85,30 @@ function createSubjectWindow() {
     backgroundColor: '#000000',
     autoHideMenuBar: true,
     frame: false,
-    // Kiosk + no frame: no X / minimize / maximize. Close only from the main window.
+    thickFrame: false,
+    // Kiosk + no frame: no X / minimize / maximize / taskbar entry. Close only from the main window.
     kiosk: true,
     fullscreen: true,
+    simpleFullscreen: true,
     closable: false,
     minimizable: false,
     maximizable: false,
     fullscreenable: true,
+    skipTaskbar: true,
+    focusable: true,
     webPreferences: windowPrefs,
   });
   subjectWin = win;
   win.setMenuBarVisibility(false);
+  win.setAutoHideMenuBar(true);
   win.loadURL(indexUrl('subject'));
   win.once('ready-to-show', () => {
     win.setBounds(target.bounds);
-    win.show();
     win.setKiosk(true);
     win.setFullScreen(true);
     win.setAlwaysOnTop(true, 'screen-saver');
+    win.show();
+    win.focus();
   });
   win.on('closed', () => {
     subjectWin = null;

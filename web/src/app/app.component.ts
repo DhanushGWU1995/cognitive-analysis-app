@@ -1899,6 +1899,8 @@ export class AppComponent {
     this.subjectDisplayNote.set('');
     if (this.isDesktopApp) {
       window.selectDesktop?.openSubjectDisplay?.();
+      // Show Close Test Screen as soon as Electron is asked to open it (hello also confirms).
+      this.testScreenOpen.set(true);
       return;
     }
     const url = new URL(window.location.href);
@@ -1912,6 +1914,12 @@ export class AppComponent {
       window.selectDesktop?.closeSubjectDisplay?.();
       this._setTestScreenOpen(false);
       return;
+    }
+    // Ask the Test Screen tab/popup to close itself (works even if our Window handle was lost).
+    try {
+      this.displayChannel?.postMessage({ type: 'close' });
+    } catch {
+      // Ignore BroadcastChannel failures.
     }
     try {
       this.subjectPopup?.close();
@@ -1994,6 +2002,13 @@ export class AppComponent {
         this.zone.run(() => this.subjectFrame.set(msg.frame!));
         return;
       }
+      // Programmer asked this Test Screen window to close (web app).
+      if (this.isSubjectDisplay && msg?.type === 'close') {
+        this.zone.run(() => {
+          void this._closeSubjectWindowSelf();
+        });
+        return;
+      }
       if (!this.isSubjectDisplay && msg?.type === 'tap') {
         this.zone.run(() => this.onGridCellClick(Number(msg.cell), true));
         return;
@@ -2016,6 +2031,22 @@ export class AppComponent {
       });
       // Fullscreen removes the browser chrome / close control while the Test Screen is showing.
       void document.documentElement.requestFullscreen?.().catch(() => {});
+    }
+  }
+
+  /** Web Test Screen: leave fullscreen (if any) and close this window. */
+  private async _closeSubjectWindowSelf() {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen exit failures.
+    }
+    try {
+      window.close();
+    } catch {
+      // Some browsers block window.close() without a script-opened handle.
     }
   }
 
@@ -2042,9 +2073,12 @@ export class AppComponent {
     const popup = window.open(url, 'select-subject-display', features);
     if (!popup) {
       this.subjectDisplayNote.set('The browser blocked the window. Allow pop-ups, then press Test Screen again.');
+      this._setTestScreenOpen(false);
       return;
     }
     this._watchSubjectPopup(popup);
+    // Show Close Test Screen immediately; hello will confirm the link for taps.
+    this.testScreenOpen.set(true);
     try {
       popup.focus();
     } catch {

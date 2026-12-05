@@ -104,7 +104,6 @@ const REWARD_VIDEOS = [
   { id: 'dancer_06', src: 'assets/video/reward/dancer_06.mp4', title: 'Hooray!', sub: 'Keep up the great work!' },
   { id: 'dancer_07', src: 'assets/video/reward/dancer_07.mp4', title: 'Awesome!', sub: 'Boogie on — nice work!' },
   { id: 'dancer_08', src: 'assets/video/reward/dancer_08.mp4', title: 'Super!', sub: 'That was fantastic!' },
-  { id: 'dancer_09', src: 'assets/video/reward/dancer_09.mp4', title: 'Wow!', sub: 'You are a star!' },
   { id: 'dancer_10', src: 'assets/video/reward/dancer_10.mp4', title: 'Yes!', sub: 'Celebrate — you did it!' },
 ] as const;
 

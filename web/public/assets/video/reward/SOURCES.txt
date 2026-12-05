@@ -1,6 +1,7 @@
 Reward clips from Subia (Dancers Videos Compressed.zip / Mail Drop).
 
-dancer_01.mp4 … dancer_10.mp4 — compressed ChatGPT dancer clips (Dancer_01…10).
+dancer_01.mp4 … dancer_08.mp4, dancer_10.mp4 — compressed ChatGPT dancer clips
+(Dancer_01…08, 10). dancer_09 removed (shirtless person).
 
 Cheer sounds (assets/sfx): Mixkit free SFX — cartoon success voice, winning chimes,
 animated applause, cartoon positive, magic marimba, kids cartoon bells.
